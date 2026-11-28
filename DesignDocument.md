@@ -1090,7 +1090,127 @@ The interface runs on Windows only. WPF cannot show WebP pictures without the Wi
 replaced by the placeholder. Controls are bound by event handlers and light view models; a full MVVM structure is the
 next step.
 
-## 12. Limitations and future work
+## 11. Build, delivery and installation
+
+### 12.1 Delivery method
+| Method | Decision |
+|---|---|
+| Source code | **Also given.** The repository holds everything needed to build (see 11.5) |
+| Compiled files | **Chosen as the main one.** A user downloads a zip with ready programs and starts them. Self-contained: the .NET runtime is inside, so nothing must be installed |
+| Installer | Not used: for two programs that keep their data in the folder of the user an installer adds work and no benefit. It could be added later (for example MSIX or Inno Setup) on top of the same published files |
+| Marketplace | Not used: the project is educational and desktop-only |
+
+The files are published as a **GitHub Release** (a tag `v1.0.0`, a zip, a file with the SHA-256 sum).
+
+### 12.2 What is delivered
+| File | Content |
+|---|---|
+| `CharacterBattler.exe` | the window (WPF): the catalog and the game. One file, all libraries and the runtime inside |
+| `CharacterBattler.Cli.exe` | the console program: the game, the characters and the structured text editor. One file |
+| `README.md` | how to use and build |
+| `SHA256SUMS.txt` (next to the zip) | the checksum of the archive |
+
+The two programs are independent: each has its own copy of the libraries inside, so there are no dll files to lose or
+to mix up. The data are not in the folder of the program but in the folder of the user (see 5.4).
+
+### 12.3 Structure of the product
+In the source the layers are separate projects (separate dll files); the publishing merges them, so the user sees two files.
+```mermaid
+flowchart LR
+    subgraph EXE["Executables: the user starts these"]
+        GUI["CharacterBattler.exe<br/>WPF window"]
+        CLI["CharacterBattler.Cli.exe<br/>console program"]
+    end
+    subgraph LOGIC["Libraries of the business logic"]
+        CORE["GameSystem.Core.dll<br/>characters, abilities, catalog"]
+        ENGINE["GameSystem.Engine.dll<br/>battle, turns"]
+        TEXT["OOPTextProject.dll<br/>text system"]
+    end
+    subgraph PERS["Library of the persistence layer"]
+        INFRA["Infra.dll<br/>Data, Display, WebApi"]
+    end
+    subgraph EXT["Outside of the program"]
+        NET["genshin.jmp.blue<br/>(optional, --offline works without it)"]
+        DATA["Data folder<br/>saves.json, images"]
+    end
+    GUI -->|uses the command line classes| CLI
+    GUI --> CORE
+    GUI --> ENGINE
+    CLI --> CORE
+    CLI --> ENGINE
+    CLI --> TEXT
+    CORE --> INFRA
+    ENGINE --> CORE
+    TEXT --> INFRA
+    INFRA --> NET
+    INFRA --> DATA
+```
+
+### 12.4 Debug and Release
+| | Debug | Release |
+|---|---|---|
+| Use | development, stepping in the debugger | the delivered files |
+| Compiler | little optimisation, extra information for the debugger | optimised code |
+| Symbol files (`pdb`) | yes | not included (`DebugType=None`) |
+| Size and speed | larger and slower | smaller and faster |
+
+Everything that is delivered is built in **Release**, and the tests are also run in Release, so the code that is tested is
+the code that is delivered.
+
+### 12.5 Requirements and extra actions
+| | Requirements |
+|---|---|
+| To **run** | Windows 10/11 64-bit. Nothing else (the runtime is inside). The catalog needs the internet, `--offline` does not |
+| To **build** | .NET SDK 8 (the same major version as the projects), Git, PowerShell 5.1+; Visual Studio 2022 with ".NET desktop development" is optional; internet for the first build (runtime packs) |
+| Web editor | Node.js LTS, then `npm install` |
+| NuGet packages | none in the product; the tests use xunit, xunit.runner.visualstudio, Microsoft.NET.Test.Sdk and Moq (restored automatically) |
+
+No other action is needed: no database, no service, no registry, no environment variables. Optional:
+`CHARACTER_BATTLER_DATA` (folder of the data), `--offline` (sample data).
+
+### 12.6 How the release is built
+```
+dotnet publish <project> -c Release -r win-x64 --self-contained true
+        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+        -p:EnableCompressionInSingleFile=true -p:DebugType=None
+```
+| Option | Meaning |
+|---|---|
+| `-r win-x64 --self-contained true` | the runtime is delivered with the program |
+| `PublishSingleFile` | all dll files and the runtime in one exe |
+| `IncludeNativeLibrariesForSelfExtract` | native libraries of WPF are inside the exe and unpacked once on the first start |
+| `EnableCompressionInSingleFile` | a smaller file (the first start is a little slower) |
+
+A variant with a smaller size is a program that needs the installed ".NET 8 Desktop Runtime" (`--self-contained false`);
+it was not chosen, because the user would have to install something. The size of a self-contained window is tens of megabytes.
+
+`scripts/publish.ps1` does the whole process, and it follows the plan of a release (the diagram of the lecture):
+```mermaid
+flowchart TD
+    A["Plan: choose the version, write the release notes"] --> B["Build: dotnet publish, Release configuration"]
+    B --> C["Test: unit tests, then a smoke run of the built files"]
+    C -->|a test failed| B
+    C -->|all passed| D["Prepare: one folder, a zip, SHA-256 sums"]
+    D --> E["Deploy: tag v1.0.0, GitHub Release with the files attached"]
+    E -->|the download does not start| D
+    E --> F["Done: the link is given for checking"]
+```
+1. **Tests** (`dotnet test -c Release`): the script stops if one test fails.
+2. **Build** of the two programs.
+3. **Smoke test** of the built files in a temporary data folder: the console program is started in the offline mode with the
+   commands `help` and `exit` and must show its banner and end with the code 0; the window must stay open for 10 seconds
+   and close normally.
+4. **Pack**: the zip with both programs and the README, and the SHA-256 sum.
+5. **Deploy**: the tag `v1.0.0` is pushed; a GitHub Release is made by hand or by the workflow
+   `.github/workflows/release.yml`, which runs the same script on a clean machine.
+
+### 12.7 Known problems
+* The files are not signed, so Windows SmartScreen asks for a confirmation (More info, Run anyway); some antivirus
+  programs mark single-file programs by mistake. The SHA-256 sum allows to check the download.
+* The window runs on Windows only. The console program can be published for Linux (`-r linux-x64`).
+* The catalog depends on a public service. If it is not available, the programs work with `--offline`.
+
+## 13. Limitations and future work
 * Status effects (buffs, debuffs) are not implemented; the saved battle continues exactly, but only one battle can be saved per save slot.
 * There is no redo, and `undo` is available only in the text mode.
 * `help` describes the commands of its own strategy; `commands` lists all of them.
@@ -1099,7 +1219,7 @@ next step.
 * There is one autosave slot (plus the slot of the previous session); the text editor has no autosave, its documents are saved with `save`.
 
 
-## 13. Build and run
+## 14. Build and run
 Requirements: .NET 8 SDK.
 ```
 dotnet build
